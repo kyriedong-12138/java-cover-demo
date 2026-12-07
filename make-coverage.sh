@@ -105,13 +105,35 @@ echo '== 2/3 准备采集 agent =='
 AGENT_DIR="$TOOLS/java-agent/target"
 JACOCO_AGENT_JAR="${JACOCO_AGENT_JAR:-$AGENT_DIR/jacocoagent.jar}"
 UTEST_COVER_AGENT_JAR="${UTEST_COVER_AGENT_JAR:-$AGENT_DIR/utest-coverage-agent.jar}"
-if [ ! -f "$JACOCO_AGENT_JAR" ] || [ ! -f "$UTEST_COVER_AGENT_JAR" ]; then
+
+agent_valid() {
+  python3 - "$1" "$2" <<'PY_AGENT'
+import sys, zipfile
+kind, path = sys.argv[1], sys.argv[2]
+try:
+    with zipfile.ZipFile(path) as jar:
+        manifest = jar.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
+except Exception:
+    sys.exit(1)
+if kind == "jacoco":
+    ok = "Premain-Class: org.jacoco.agent.rt." in manifest and "Implementation-Version:" in manifest
+else:
+    ok = "Premain-Class: com.tencent.utest.coverage.CoverageAgent" in manifest
+sys.exit(0 if ok else 1)
+PY_AGENT
+}
+
+if ! agent_valid jacoco "$JACOCO_AGENT_JAR" || ! agent_valid collector "$UTEST_COVER_AGENT_JAR"; then
   command -v mvn >/dev/null 2>&1 || {
-    echo '缺少 agent JAR 且没有 mvn；请安装 Maven 或设置 JACOCO_AGENT_JAR / UTEST_COVER_AGENT_JAR' >&2; exit 1
+    echo 'agent JAR 缺失或不完整且没有 mvn；请安装 Maven 或设置 JACOCO_AGENT_JAR / UTEST_COVER_AGENT_JAR' >&2; exit 1
   }
+  echo 'agent JAR 缺失或不完整，重新构建'
   mvn -B -f "$TOOLS/java-agent/pom.xml" package
   JACOCO_AGENT_JAR="$AGENT_DIR/jacocoagent.jar"
   UTEST_COVER_AGENT_JAR="$AGENT_DIR/utest-coverage-agent.jar"
+  if ! agent_valid jacoco "$JACOCO_AGENT_JAR" || ! agent_valid collector "$UTEST_COVER_AGENT_JAR"; then
+    echo 'agent 构建后仍不完整，请检查 Maven 输出' >&2; exit 1
+  fi
 fi
 
 echo '== 3/3 制作插桩包 =='
